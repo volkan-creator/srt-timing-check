@@ -30,6 +30,23 @@ are allowed. Overlaps can be intentional. Overlap checks pause at the first out-
 before relying on overlap results. The checker reports one conflicting earlier
 block per overlap. It does not edit captions or validate all SRT syntax.
 
+## Check a folder
+
+    python srt_check.py examples
+
+This prints one JSON array with `clean.srt` first and `overlap.srt` second,
+then exits 1. Folders include nested regular `.srt` files regardless of
+extension case. Symbolic links inside the folder are skipped. Each entry
+has a relative `path` and an `issues` array, empty for clean files. Paths
+use forward slashes and sort in case-sensitive order. The same `--min-ms`
+setting applies to every file.
+
+A malformed file gets an entry such as
+`{"path": "fr/intro.srt", "error": "invalid captions"}`.
+Other files still get checked. Any error, including an unreadable folder,
+takes precedence over timing findings and exits 2. If there are no matching
+files, the report is `[]` and the command exits 2.
+
 ## Contributing
 
 Pick an [open task](https://github.com/volkan-creator/srt-timing-check/issues)

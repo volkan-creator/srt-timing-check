@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
 from srt_check import check, stamp
 
@@ -89,3 +90,36 @@ D"""
         for text in ("", "1\nbad\nhello", "x\n1\n2"):
             with self.assertRaises(ValueError):
                 list(check(text))
+
+    def test_mixed_caption_folder(self):
+        def run(status):
+            result = subprocess.run(
+                [sys.executable, "srt_check.py", "--min-ms", "500", str(root)],
+                capture_output=True, text=True)
+            self.assertEqual(result.returncode, status)
+            self.assertEqual(result.stderr, "")
+            return json.loads(result.stdout)
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "notes.txt").write_text("ignore")
+            self.assertEqual(run(2), [])
+
+            (root / "fr").mkdir()
+            (root / "fr/intro.srt").write_bytes(Path("examples/clean.srt").read_bytes())
+            clean = {"path": "fr/intro.srt", "issues": []}
+            self.assertEqual(run(0), [clean])
+
+            (root / "en").mkdir()
+            (root / "en/intro.SRT").write_bytes(Path("examples/overlap.srt").read_bytes())
+            overlap = {"path": "en/intro.SRT", "issues": [
+                {"block": 2, "issue": "overlap", "with": 1, "overlap_ms": 100}]}
+            self.assertEqual(run(1), [overlap, clean])
+
+            (root / "de").mkdir()
+            (root / "de/intro.srt").write_text("1\nbad timing\nCaption")
+            self.assertEqual(run(2), [
+                {"path": "de/intro.srt", "error": "invalid captions"},
+                overlap,
+                clean,
+            ])

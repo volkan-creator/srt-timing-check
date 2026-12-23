@@ -1,8 +1,10 @@
 """Find timing problems in plain SubRip captions."""
 import argparse
 import json
+import os
 import re
 from pathlib import Path
+import stat
 import sys
 
 
@@ -45,14 +47,53 @@ def check(text, min_ms=0):
         previous = start
 
 
+def check_file(path, min_ms):
+    return list(check(path.read_text(encoding="utf-8-sig"), min_ms=min_ms))
+
+
+def check_folder(root, min_ms):
+    report = []
+
+    def unreadable(error):
+        relative = Path(error.filename or root).relative_to(root).as_posix()
+        report.append({"path": relative, "error": "cannot read folder"})
+
+    for folder, _, names in os.walk(root, onerror=unreadable):
+        for name in names:
+            if not name.lower().endswith(".srt"):
+                continue
+            path = Path(folder) / name
+            entry = {"path": path.relative_to(root).as_posix()}
+            try:
+                if not stat.S_ISREG(path.lstat().st_mode):
+                    continue
+                entry["issues"] = check_file(path, min_ms)
+            except OSError:
+                entry["error"] = "cannot read file"
+            except UnicodeDecodeError:
+                entry["error"] = "invalid UTF-8"
+            except ValueError:
+                entry["error"] = "invalid captions"
+            report.append(entry)
+    return sorted(report, key=lambda item: item["path"])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("file", type=Path)
+    parser.add_argument("file", type=Path, help="subtitle file or folder to check recursively")
     parser.add_argument("--min-ms", type=int, default=0,
                         help="flag positive durations below this many milliseconds (default: 0)")
     args = parser.parse_args()
     try:
-        issues = list(check(args.file.read_text(encoding="utf-8-sig"), min_ms=args.min_ms))
+        if args.file.is_dir():
+            if args.min_ms < 0:
+                parser.error("--min-ms must be nonnegative")
+            report = check_folder(args.file, args.min_ms)
+            print(json.dumps(report, indent=2))
+            if not report or any("error" in item for item in report):
+                return 2
+            return int(any(item["issues"] for item in report))
+        issues = check_file(args.file, args.min_ms)
     except (OSError, ValueError) as error:
         parser.error(str(error))
     print(json.dumps(issues, indent=2))
